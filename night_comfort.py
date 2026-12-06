@@ -36,9 +36,9 @@ class App:
         except (OSError, ValueError):
             self.settings = {}
         self.ddc_devices = detect_ddc()
-        self.window = Gtk.Window(title="Night Comfort 0.2.3")
+        self.window = Gtk.Window(title="Night Comfort 0.2.4")
         self.window.set_default_size(460, 580)
-        self.window.connect("delete-event", self.hide)
+        self.window.connect("delete-event", self.quit)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=16)
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -87,11 +87,14 @@ class App:
             button = Gtk.Button(label=label)
             button.connect("clicked", lambda b,v=value,t=theme,w=wm: self.profile(v,t,w))
             box.pack_start(button, False, False, 0)
+        hide_button = Gtk.Button(label="Minimize to tray")
+        hide_button.connect("clicked", self.hide)
+        box.pack_start(hide_button, False, False, 0)
         box.pack_start(self.status, False, False, 0)
         self.indicator = Indicator.Indicator.new("night-comfort","weather-clear-night",Indicator.IndicatorCategory.APPLICATION_STATUS)
         self.indicator.set_status(Indicator.IndicatorStatus.ACTIVE)
         menu = Gtk.Menu()
-        for label, callback in [("Open",lambda *_: self.window.show_all()),("Night",lambda *_: self.profile(50,"Greybird-dark","Greybird-dark")),("Restore brightness",lambda *_: self.profile(100,"Numix","Default")),("Quit",lambda *_: Gtk.main_quit())]:
+        for label, callback in [("Open",lambda *_: self.window.show_all()),("Night",lambda *_: self.profile(50,"Greybird-dark","Greybird-dark")),("Restore brightness",lambda *_: self.profile(100,"Numix","Default")),("Quit",self.quit)]:
             item = Gtk.MenuItem(label=label)
             item.connect("activate",callback)
             menu.append(item)
@@ -146,6 +149,16 @@ class App:
         except (OSError, subprocess.SubprocessError) as e:
             self.status.set_text(str(e))
 
+    def quit(self, *args):
+        for pending in (self.pending, self.ddc_pending):
+            for source in pending.values():
+                GLib.source_remove(source)
+            pending.clear()
+        self.save()
+        self.indicator.set_status(Indicator.IndicatorStatus.PASSIVE)
+        Gtk.main_quit()
+        return True
+
     def hide(self,*args):
         self.window.hide()
         return True
@@ -189,4 +202,7 @@ class App:
 
 if __name__ == "__main__":
     app = App()
-    Gtk.main()
+    try:
+        Gtk.main()
+    except KeyboardInterrupt:
+        pass
