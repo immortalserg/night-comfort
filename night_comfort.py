@@ -1,5 +1,8 @@
 #!/usr/bin/python3
 import re
+import json
+from pathlib import Path
+import glob
 import subprocess
 import gi
 gi.require_version("Gtk", "3.0")
@@ -12,26 +15,53 @@ def run(*args):
 class App:
     def __init__(self):
         self.outputs = re.findall(r"^(\S+) connected", run("xrandr", "--query"), re.M)
-        self.window = Gtk.Window(title="Night Comfort 0.1.0")
+        self.config = Path.home() / ".config/night-comfort/settings.json"
+        try:
+            self.settings = json.loads(self.config.read_text())
+        except (OSError, ValueError):
+            self.settings = {}
+        self.window = Gtk.Window(title="Night Comfort 0.2.0")
         self.window.set_default_size(420, 300)
         self.window.connect("delete-event", self.hide)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=16)
         self.window.add(box)
         self.status = Gtk.Label()
         self.sliders = {}
+        self.buses = {}
+        self.hardware = {}
         self.pending = {}
         self.sync = Gtk.CheckButton(label="Synchronize monitors")
-        self.sync.set_active(True)
+        self.sync.set_active(self.settings.get('sync', True))
+        self.sync.connect('toggled', lambda *_: self.save())
         box.pack_start(self.sync, False, False, 0)
         self.updating = False
         for output in self.outputs:
             box.pack_start(Gtk.Label(label=output), False, False, 0)
-            scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 10, 100, 1)
-            scale.set_value(100)
+            scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 50, 100, 1)
+            scale.set_value(max(50, min(100, self.settings.get('software', {}).get(output, 100))))
             scale.connect("value-changed", self.changed, output)
             self.sliders[output] = scale
             box.pack_start(scale, False, False, 0)
-        for label, value, theme, wm in [("Day",100,"Numix","Default"),("Evening",70,"Greybird-dark","Greybird-dark"),("Night",25,"Greybird-dark","Greybird-dark")]:
+            row = Gtk.Box(spacing=8)
+            bus = Gtk.ComboBoxText()
+            bus.append("", "DDC disabled")
+            for path in sorted(glob.glob("/dev/i2c-*")):
+                bus.append(path, path)
+            if not bus.set_active_id(self.settings.get("buses", {}).get(output, "")):
+                bus.set_active(0)
+            self.buses[output] = bus
+            row.pack_start(bus, True, True, 0)
+            hw = Gtk.SpinButton.new_with_range(0, 100, 1)
+            hw.set_value(self.settings.get("hardware", {}).get(output, 0))
+            self.hardware[output] = hw
+            row.pack_start(hw, False, False, 0)
+            button = Gtk.Button(label="Apply DDC")
+            button.connect("clicked", lambda _, o=output: self.apply_hardware(o))
+            row.pack_start(button, False, False, 0)
+            box.pack_start(row, False, False, 0)
+            bus.connect("changed", lambda *_: self.save())
+            hw.connect("value-changed", lambda *_: self.save())
+        for label, value, theme, wm in [("Day",100,"Numix","Default"),("Evening",75,"Greybird-dark","Greybird-dark"),("Night",50,"Greybird-dark","Greybird-dark")]:
             button = Gtk.Button(label=label)
             button.connect("clicked", lambda b,v=value,t=theme,w=wm: self.profile(v,t,w))
             box.pack_start(button, False, False, 0)
@@ -39,13 +69,36 @@ class App:
         self.indicator = Indicator.Indicator.new("night-comfort","weather-clear-night",Indicator.IndicatorCategory.APPLICATION_STATUS)
         self.indicator.set_status(Indicator.IndicatorStatus.ACTIVE)
         menu = Gtk.Menu()
-        for label, callback in [("Open",lambda *_: self.window.show_all()),("Restore brightness",lambda *_: self.profile(100,"Numix","Default")),("Quit",lambda *_: Gtk.main_quit())]:
+        for label, callback in [("Open",lambda *_: self.window.show_all()),("Night",lambda *_: self.profile(50,"Greybird-dark","Greybird-dark")),("Restore brightness",lambda *_: self.profile(100,"Numix","Default")),("Quit",lambda *_: Gtk.main_quit())]:
             item = Gtk.MenuItem(label=label)
             item.connect("activate",callback)
             menu.append(item)
         menu.show_all()
         self.indicator.set_menu(menu)
         self.window.show_all()
+
+    def save(self):
+        try:
+            self.config.parent.mkdir(parents=True, exist_ok=True)
+            data = {"sync": self.sync.get_active(), "software": {o: s.get_value() for o,s in self.sliders.items()}, "buses": {o: b.get_active_id() for o,b in self.buses.items()}, "hardware": {o: h.get_value_as_int() for o,h in self.hardware.items()}}
+            self.config.write_text(json.dumps(data, indent=2))
+        except OSError as e:
+            self.status.set_text(str(e))
+
+    def apply_hardware(self, output):
+        bus = self.buses[output].get_active_id()
+        if not bus:
+            self.status.set_text("Select a DDC bus first")
+            return
+        if sum(b.get_active_id() == bus for b in self.buses.values()) > 1:
+            self.status.set_text("Assign a different bus to each monitor")
+            return
+        try:
+            subprocess.run(["ddccontrol", "-r", "0x10", "-w", str(self.hardware[output].get_value_as_int()), "dev:"+bus], check=True, capture_output=True, text=True, timeout=8)
+            self.status.set_text("DDC applied")
+            self.save()
+        except (OSError, subprocess.SubprocessError) as e:
+            self.status.set_text(str(e))
 
     def hide(self,*args):
         self.window.hide()
@@ -56,6 +109,7 @@ class App:
         try:
             run("xrandr","--output",output,"--brightness",str(value/100))
             self.status.set_text("Applied")
+            self.save()
         except subprocess.CalledProcessError as e:
             self.status.set_text(e.output.strip())
         return False
