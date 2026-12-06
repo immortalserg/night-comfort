@@ -2,7 +2,7 @@
 import re
 import json
 from pathlib import Path
-import glob
+import os
 import subprocess
 import gi
 gi.require_version("Gtk", "3.0")
@@ -12,6 +12,21 @@ from gi.repository import Gtk, GLib, AyatanaAppIndicator3 as Indicator
 def run(*args):
     return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT)
 
+def detect_ddc():
+    env = dict(os.environ, LC_ALL="C", LANG="C")
+    try:
+        result = subprocess.run(["ddccontrol", "-p"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    devices = []
+    for block in re.split(r"(?m)^\s*-\s*Device:\s*", result.stdout)[1:]:
+        path = re.match(r"dev:(/dev/i2c-\d+)", block)
+        if not path or not re.search(r"(?im)^\s*DDC/CI supported:\s*Yes\b", block):
+            continue
+        name = re.search(r"(?im)^\s*Monitor Name:\s*(.+)$", block)
+        devices.append((path.group(1), name.group(1).strip() if name else "DDC monitor"))
+    return devices
+
 class App:
     def __init__(self):
         self.outputs = re.findall(r"^(\S+) connected", run("xrandr", "--query"), re.M)
@@ -20,7 +35,8 @@ class App:
             self.settings = json.loads(self.config.read_text())
         except (OSError, ValueError):
             self.settings = {}
-        self.window = Gtk.Window(title="Night Comfort 0.2.0")
+        self.ddc_devices = detect_ddc()
+        self.window = Gtk.Window(title="Night Comfort 0.2.1")
         self.window.set_default_size(420, 300)
         self.window.connect("delete-event", self.hide)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=16)
@@ -45,8 +61,8 @@ class App:
             row = Gtk.Box(spacing=8)
             bus = Gtk.ComboBoxText()
             bus.append("", "DDC disabled")
-            for path in sorted(glob.glob("/dev/i2c-*")):
-                bus.append(path, path)
+            for path, name in self.ddc_devices:
+                bus.append(path, f"{name} ({path})")
             if not bus.set_active_id(self.settings.get("buses", {}).get(output, "")):
                 bus.set_active(0)
             self.buses[output] = bus
@@ -76,6 +92,8 @@ class App:
         menu.show_all()
         self.indicator.set_menu(menu)
         self.window.show_all()
+        if not self.ddc_devices:
+            self.status.set_text("No DDC/CI monitors detected. Check ddccontrol -p.")
 
     def save(self):
         try:
