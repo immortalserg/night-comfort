@@ -36,11 +36,14 @@ class App:
         except (OSError, ValueError):
             self.settings = {}
         self.ddc_devices = detect_ddc()
-        self.window = Gtk.Window(title="Night Comfort 0.2.2")
-        self.window.set_default_size(420, 300)
+        self.window = Gtk.Window(title="Night Comfort 0.2.3")
+        self.window.set_default_size(460, 580)
         self.window.connect("delete-event", self.hide)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=16)
-        self.window.add(box)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        self.window.add(scroll)
+        scroll.add(box)
         self.status = Gtk.Label()
         self.sliders = {}
         self.buses = {}
@@ -52,8 +55,10 @@ class App:
         self.sync.connect('toggled', lambda *_: self.save())
         box.pack_start(self.sync, False, False, 0)
         self.updating = False
-        for output in self.outputs:
-            box.pack_start(Gtk.Label(label=output), False, False, 0)
+        for index, output in enumerate(self.outputs, 1):
+            if index > 1:
+                box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
+            box.pack_start(Gtk.Label(label=f"Monitor {index}: {output}"), False, False, 0)
             scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 50, 100, 1)
             scale.set_value(max(50, min(100, self.settings.get('software', {}).get(output, 100))))
             scale.connect("value-changed", self.changed, output)
