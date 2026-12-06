@@ -36,7 +36,7 @@ class App:
         except (OSError, ValueError):
             self.settings = {}
         self.ddc_devices = detect_ddc()
-        self.window = Gtk.Window(title="Night Comfort 0.2.4")
+        self.window = Gtk.Window(title="Night Comfort 0.2.5")
         self.window.set_default_size(460, 580)
         self.window.connect("delete-event", self.quit)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=16)
@@ -94,7 +94,7 @@ class App:
         self.indicator = Indicator.Indicator.new("night-comfort","weather-clear-night",Indicator.IndicatorCategory.APPLICATION_STATUS)
         self.indicator.set_status(Indicator.IndicatorStatus.ACTIVE)
         menu = Gtk.Menu()
-        for label, callback in [("Open",lambda *_: self.window.show_all()),("Night",lambda *_: self.profile(50,"Greybird-dark","Greybird-dark")),("Restore brightness",lambda *_: self.profile(100,"Numix","Default")),("Quit",self.quit)]:
+        for label, callback in [("Open",lambda *_: self.window.show_all()),("Day",lambda *_: self.profile(100,"Numix","Default")),("Evening",lambda *_: self.profile(75,"Greybird-dark","Greybird-dark")),("Night",lambda *_: self.profile(50,"Greybird-dark","Greybird-dark")),("Quit",self.quit)]:
             item = Gtk.MenuItem(label=label)
             item.connect("activate",callback)
             menu.append(item)
