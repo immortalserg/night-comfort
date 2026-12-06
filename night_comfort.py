@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+from i18n import tr
 import re
 import json
 from pathlib import Path
@@ -36,7 +37,7 @@ class App:
         except (OSError, ValueError):
             self.settings = {}
         self.ddc_devices = detect_ddc()
-        self.window = Gtk.Window(title="Night Comfort 0.2.6")
+        self.window = Gtk.Window(title="Night Comfort 0.3.0")
         self.window.set_default_size(380, min(520, 100 + 105 * len(self.outputs)))
         self.window.connect("delete-event", self.quit)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin=4)
@@ -50,7 +51,7 @@ class App:
         self.hardware = {}
         self.pending = {}
         self.ddc_pending = {}
-        self.sync = Gtk.CheckButton(label="Sync")
+        self.sync = Gtk.CheckButton(label=tr("Sync"))
         self.sync.set_active(self.settings.get('sync', True))
         self.sync.connect('toggled', lambda *_: self.save())
         box.pack_start(self.sync, False, False, 0)
@@ -67,10 +68,10 @@ class App:
             scale.set_digits(0)
             scale.set_value_pos(Gtk.PositionType.RIGHT)
             bus = Gtk.ComboBoxText()
-            bus.append("", "DDC off")
+            bus.append("", tr("DDC off"))
             for path, name in self.ddc_devices:
                 bus.append(path, f"{Path(path).name}")
-            bus.set_tooltip_text("DDC/CI monitor bus")
+            bus.set_tooltip_text(tr("DDC/CI monitor bus"))
             if not bus.set_active_id(self.settings.get("buses", {}).get(output, "")):
                 bus.set_active(0)
             self.buses[output] = bus
@@ -81,7 +82,7 @@ class App:
             self.hardware[output] = hw
             box.pack_start(row, False, False, 0)
             hw.set_value_pos(Gtk.PositionType.RIGHT)
-            for label, slider in [('SW', scale), ('DDC', hw)]:
+            for label, slider in [(tr('SW'), scale), ('DDC', hw)]:
                 line = Gtk.Box(spacing=4)
                 caption = Gtk.Label(label=label, xalign=0)
                 caption.set_width_chars(4)
@@ -91,11 +92,11 @@ class App:
             bus.connect("changed", lambda *_: self.save())
             hw.connect("value-changed", self.hardware_changed, output)
         buttons = Gtk.Box(spacing=3, homogeneous=True)
-        for label, value, theme, wm in [("Day",100,"Numix","Default"),("Evening",75,"Greybird-dark","Greybird-dark"),("Night",50,"Greybird-dark","Greybird-dark")]:
+        for label, value, theme, wm in [(tr("Day"),100,"Numix","Default"),(tr("Evening"),75,"Greybird-dark","Greybird-dark"),(tr("Night"),50,"Greybird-dark","Greybird-dark")]:
             button = Gtk.Button(label=label)
             button.connect("clicked", lambda b,v=value,t=theme,w=wm: self.profile(v,t,w))
             buttons.pack_start(button, True, True, 0)
-        hide_button = Gtk.Button(label="Tray")
+        hide_button = Gtk.Button(label=tr("Tray"))
         hide_button.connect("clicked", self.hide)
         buttons.pack_start(hide_button, True, True, 0)
         box.pack_start(buttons, False, False, 0)
@@ -103,7 +104,7 @@ class App:
         self.indicator = Indicator.Indicator.new("night-comfort","weather-clear-night",Indicator.IndicatorCategory.APPLICATION_STATUS)
         self.indicator.set_status(Indicator.IndicatorStatus.ACTIVE)
         menu = Gtk.Menu()
-        for label, callback in [("Open",lambda *_: self.window.show_all()),("Day",lambda *_: self.profile(100,"Numix","Default")),("Evening",lambda *_: self.profile(75,"Greybird-dark","Greybird-dark")),("Night",lambda *_: self.profile(50,"Greybird-dark","Greybird-dark")),("Quit",self.quit)]:
+        for label, callback in [(tr("Open"),lambda *_: self.window.show_all()),(tr("Day"),lambda *_: self.profile(100,"Numix","Default")),(tr("Evening"),lambda *_: self.profile(75,"Greybird-dark","Greybird-dark")),(tr("Night"),lambda *_: self.profile(50,"Greybird-dark","Greybird-dark")),(tr("Quit"),self.quit)]:
             item = Gtk.MenuItem(label=label)
             item.connect("activate",callback)
             menu.append(item)
@@ -111,7 +112,7 @@ class App:
         self.indicator.set_menu(menu)
         self.window.show_all()
         if not self.ddc_devices:
-            self.status.set_text("No DDC/CI monitors detected. Check ddccontrol -p.")
+            self.status.set_text(tr("No DDC/CI monitors detected. Check ddccontrol -p."))
 
     def save(self):
         try:
@@ -146,14 +147,14 @@ class App:
     def apply_hardware(self, output):
         bus = self.buses[output].get_active_id()
         if not bus:
-            self.status.set_text("Select a DDC bus first")
+            self.status.set_text(tr("Select a DDC bus first"))
             return
         if sum(b.get_active_id() == bus for b in self.buses.values()) > 1:
-            self.status.set_text("Assign a different bus to each monitor")
+            self.status.set_text(tr("Assign a different bus to each monitor"))
             return
         try:
             subprocess.run(["ddccontrol", "-r", "0x10", "-w", str(int(self.hardware[output].get_value())), "dev:"+bus], check=True, capture_output=True, text=True, timeout=8)
-            self.status.set_text("DDC applied")
+            self.status.set_text(tr("DDC applied"))
             self.save()
         except (OSError, subprocess.SubprocessError) as e:
             self.status.set_text(str(e))
@@ -176,7 +177,7 @@ class App:
         self.pending.pop(output,None)
         try:
             run("xrandr","--output",output,"--brightness",str(value/100))
-            self.status.set_text("Applied")
+            self.status.set_text(tr("Applied"))
             self.save()
         except subprocess.CalledProcessError as e:
             self.status.set_text(e.output.strip())
