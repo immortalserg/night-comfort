@@ -36,10 +36,10 @@ class App:
         except (OSError, ValueError):
             self.settings = {}
         self.ddc_devices = detect_ddc()
-        self.window = Gtk.Window(title="Night Comfort 0.2.5")
-        self.window.set_default_size(460, 580)
+        self.window = Gtk.Window(title="Night Comfort 0.2.6")
+        self.window.set_default_size(380, min(520, 100 + 105 * len(self.outputs)))
         self.window.connect("delete-event", self.quit)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=16)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin=4)
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.window.add(scroll)
@@ -50,26 +50,27 @@ class App:
         self.hardware = {}
         self.pending = {}
         self.ddc_pending = {}
-        self.sync = Gtk.CheckButton(label="Synchronize monitors")
+        self.sync = Gtk.CheckButton(label="Sync")
         self.sync.set_active(self.settings.get('sync', True))
         self.sync.connect('toggled', lambda *_: self.save())
         box.pack_start(self.sync, False, False, 0)
         self.updating = False
         for index, output in enumerate(self.outputs, 1):
             if index > 1:
-                box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 4)
-            box.pack_start(Gtk.Label(label=f"Monitor {index}: {output}"), False, False, 0)
+                box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
+            row = Gtk.Box(spacing=4)
+            row.pack_start(Gtk.Label(label=output), False, False, 0)
             scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 50, 100, 1)
             scale.set_value(max(50, min(100, self.settings.get('software', {}).get(output, 100))))
             scale.connect("value-changed", self.changed, output)
             self.sliders[output] = scale
-            box.pack_start(Gtk.Label(label='Software brightness'), False, False, 0)
-            box.pack_start(scale, False, False, 0)
-            row = Gtk.Box(spacing=8)
+            scale.set_digits(0)
+            scale.set_value_pos(Gtk.PositionType.RIGHT)
             bus = Gtk.ComboBoxText()
-            bus.append("", "DDC disabled")
+            bus.append("", "DDC off")
             for path, name in self.ddc_devices:
-                bus.append(path, f"{name} ({path})")
+                bus.append(path, f"{Path(path).name}")
+            bus.set_tooltip_text("DDC/CI monitor bus")
             if not bus.set_active_id(self.settings.get("buses", {}).get(output, "")):
                 bus.set_active(0)
             self.buses[output] = bus
@@ -79,17 +80,25 @@ class App:
             hw.set_value(self.settings.get("hardware", {}).get(output, 0))
             self.hardware[output] = hw
             box.pack_start(row, False, False, 0)
-            box.pack_start(Gtk.Label(label='Hardware brightness (DDC)'), False, False, 0)
-            box.pack_start(hw, False, False, 0)
+            hw.set_value_pos(Gtk.PositionType.RIGHT)
+            for label, slider in [('SW', scale), ('DDC', hw)]:
+                line = Gtk.Box(spacing=4)
+                caption = Gtk.Label(label=label, xalign=0)
+                caption.set_width_chars(4)
+                line.pack_start(caption, False, False, 0)
+                line.pack_start(slider, True, True, 0)
+                box.pack_start(line, False, False, 0)
             bus.connect("changed", lambda *_: self.save())
             hw.connect("value-changed", self.hardware_changed, output)
+        buttons = Gtk.Box(spacing=3, homogeneous=True)
         for label, value, theme, wm in [("Day",100,"Numix","Default"),("Evening",75,"Greybird-dark","Greybird-dark"),("Night",50,"Greybird-dark","Greybird-dark")]:
             button = Gtk.Button(label=label)
             button.connect("clicked", lambda b,v=value,t=theme,w=wm: self.profile(v,t,w))
-            box.pack_start(button, False, False, 0)
-        hide_button = Gtk.Button(label="Minimize to tray")
+            buttons.pack_start(button, True, True, 0)
+        hide_button = Gtk.Button(label="Tray")
         hide_button.connect("clicked", self.hide)
-        box.pack_start(hide_button, False, False, 0)
+        buttons.pack_start(hide_button, True, True, 0)
+        box.pack_start(buttons, False, False, 0)
         box.pack_start(self.status, False, False, 0)
         self.indicator = Indicator.Indicator.new("night-comfort","weather-clear-night",Indicator.IndicatorCategory.APPLICATION_STATUS)
         self.indicator.set_status(Indicator.IndicatorStatus.ACTIVE)
