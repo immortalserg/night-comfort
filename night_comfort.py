@@ -36,7 +36,7 @@ class App:
         except (OSError, ValueError):
             self.settings = {}
         self.ddc_devices = detect_ddc()
-        self.window = Gtk.Window(title="Night Comfort 0.2.1")
+        self.window = Gtk.Window(title="Night Comfort 0.2.2")
         self.window.set_default_size(420, 300)
         self.window.connect("delete-event", self.hide)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=16)
@@ -46,6 +46,7 @@ class App:
         self.buses = {}
         self.hardware = {}
         self.pending = {}
+        self.ddc_pending = {}
         self.sync = Gtk.CheckButton(label="Synchronize monitors")
         self.sync.set_active(self.settings.get('sync', True))
         self.sync.connect('toggled', lambda *_: self.save())
@@ -57,6 +58,7 @@ class App:
             scale.set_value(max(50, min(100, self.settings.get('software', {}).get(output, 100))))
             scale.connect("value-changed", self.changed, output)
             self.sliders[output] = scale
+            box.pack_start(Gtk.Label(label='Software brightness'), False, False, 0)
             box.pack_start(scale, False, False, 0)
             row = Gtk.Box(spacing=8)
             bus = Gtk.ComboBoxText()
@@ -67,16 +69,15 @@ class App:
                 bus.set_active(0)
             self.buses[output] = bus
             row.pack_start(bus, True, True, 0)
-            hw = Gtk.SpinButton.new_with_range(0, 100, 1)
+            hw = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
+            hw.set_digits(0)
             hw.set_value(self.settings.get("hardware", {}).get(output, 0))
             self.hardware[output] = hw
-            row.pack_start(hw, False, False, 0)
-            button = Gtk.Button(label="Apply DDC")
-            button.connect("clicked", lambda _, o=output: self.apply_hardware(o))
-            row.pack_start(button, False, False, 0)
             box.pack_start(row, False, False, 0)
+            box.pack_start(Gtk.Label(label='Hardware brightness (DDC)'), False, False, 0)
+            box.pack_start(hw, False, False, 0)
             bus.connect("changed", lambda *_: self.save())
-            hw.connect("value-changed", lambda *_: self.save())
+            hw.connect("value-changed", self.hardware_changed, output)
         for label, value, theme, wm in [("Day",100,"Numix","Default"),("Evening",75,"Greybird-dark","Greybird-dark"),("Night",50,"Greybird-dark","Greybird-dark")]:
             button = Gtk.Button(label=label)
             button.connect("clicked", lambda b,v=value,t=theme,w=wm: self.profile(v,t,w))
@@ -98,10 +99,32 @@ class App:
     def save(self):
         try:
             self.config.parent.mkdir(parents=True, exist_ok=True)
-            data = {"sync": self.sync.get_active(), "software": {o: s.get_value() for o,s in self.sliders.items()}, "buses": {o: b.get_active_id() for o,b in self.buses.items()}, "hardware": {o: h.get_value_as_int() for o,h in self.hardware.items()}}
+            data = {"sync": self.sync.get_active(), "software": {o: s.get_value() for o,s in self.sliders.items()}, "buses": {o: b.get_active_id() for o,b in self.buses.items()}, "hardware": {o: int(h.get_value()) for o,h in self.hardware.items()}}
             self.config.write_text(json.dumps(data, indent=2))
         except OSError as e:
             self.status.set_text(str(e))
+
+    def hardware_changed(self, scale, output):
+        if self.updating:
+            return
+        value = scale.get_value()
+        targets = self.outputs if self.sync.get_active() else [output]
+        self.updating = True
+        for target in targets:
+            if not self.buses[target].get_active_id():
+                continue
+            self.hardware[target].set_value(value)
+            if target in self.ddc_pending:
+                GLib.source_remove(self.ddc_pending[target])
+            self.ddc_pending[target] = GLib.timeout_add(450, self.flush_hardware, target, self.buses[target].get_active_id())
+        self.updating = False
+        self.save()
+
+    def flush_hardware(self, output, bus):
+        self.ddc_pending.pop(output, None)
+        if self.buses[output].get_active_id() == bus:
+            self.apply_hardware(output)
+        return False
 
     def apply_hardware(self, output):
         bus = self.buses[output].get_active_id()
@@ -112,7 +135,7 @@ class App:
             self.status.set_text("Assign a different bus to each monitor")
             return
         try:
-            subprocess.run(["ddccontrol", "-r", "0x10", "-w", str(self.hardware[output].get_value_as_int()), "dev:"+bus], check=True, capture_output=True, text=True, timeout=8)
+            subprocess.run(["ddccontrol", "-r", "0x10", "-w", str(int(self.hardware[output].get_value())), "dev:"+bus], check=True, capture_output=True, text=True, timeout=8)
             self.status.set_text("DDC applied")
             self.save()
         except (OSError, subprocess.SubprocessError) as e:
