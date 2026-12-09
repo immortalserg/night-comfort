@@ -14,19 +14,35 @@ def run(*args):
     return subprocess.check_output(args, text=True, stderr=subprocess.STDOUT)
 
 def detect_ddc():
-    env = dict(os.environ, LC_ALL="C", LANG="C")
+    """Detect DDC/CI monitors and their DRM connectors via ddcutil."""
     try:
-        result = subprocess.run(["ddccontrol", "-p"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+        result = subprocess.run(
+            ["ddcutil", "detect"], capture_output=True, text=True,
+            env=dict(os.environ, LC_ALL="C", LANG="C"), timeout=15
+        )
     except (OSError, subprocess.TimeoutExpired):
         return []
     devices = []
-    for block in re.split(r"(?m)^\s*-\s*Device:\s*", result.stdout)[1:]:
-        path = re.match(r"dev:(/dev/i2c-\d+)", block)
-        if not path or not re.search(r"(?im)^\s*DDC/CI supported:\s*Yes\b", block):
-            continue
-        name = re.search(r"(?im)^\s*Monitor Name:\s*(.+)$", block)
-        devices.append((path.group(1), name.group(1).strip() if name else "DDC monitor"))
+    for block in re.split(r"(?m)^(?=Display\s+\d+)", result.stdout):
+        bus = re.search(r"/dev/i2c-(\d+)", block)
+        connector = re.search(r"(?m)^\s*DRM_connector:\s*(\S+)", block)
+        model = re.search(r"(?m)^\s*Model:\s*(.+)", block)
+        if bus:
+            devices.append((f"/dev/i2c-{bus.group(1)}",
+                            connector.group(1) if connector else "",
+                            model.group(1).strip() if model else "DDC monitor"))
     return devices
+
+
+def get_backlight():
+    try:
+        current = subprocess.run(["brightnessctl", "-c", "backlight", "g"],
+                                 capture_output=True, text=True, timeout=4, check=True)
+        maximum = subprocess.run(["brightnessctl", "-c", "backlight", "m"],
+                                 capture_output=True, text=True, timeout=4, check=True)
+        return round(100 * int(current.stdout.strip()) / max(1, int(maximum.stdout.strip())))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
 
 class App:
     def __init__(self):
@@ -37,8 +53,10 @@ class App:
         except (OSError, ValueError):
             self.settings = {}
         self.ddc_devices = detect_ddc()
-        self.window = Gtk.Window(title="Night Comfort 0.3.0")
-        self.window.set_default_size(380, min(520, 100 + 105 * len(self.outputs)))
+        self.ddc_by_connector = {connector.split('-', 1)[-1]: path for path, connector, _ in self.ddc_devices if connector}
+        self.backlight = get_backlight()
+        self.window = Gtk.Window(title="Night Comfort 0.4.0")
+        self.window.set_default_size(440, min(620, 150 + 125 * len(self.outputs)))
         self.window.connect("delete-event", self.quit)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin=4)
         scroll = Gtk.ScrolledWindow()
@@ -69,10 +87,12 @@ class App:
             scale.set_value_pos(Gtk.PositionType.RIGHT)
             bus = Gtk.ComboBoxText()
             bus.append("", tr("DDC off"))
-            for path, name in self.ddc_devices:
-                bus.append(path, f"{Path(path).name}")
+            for path, connector, name in self.ddc_devices:
+                bus.append(path, f"{Path(path).name} · {name}")
             bus.set_tooltip_text(tr("DDC/CI monitor bus"))
-            if not bus.set_active_id(self.settings.get("buses", {}).get(output, "")):
+            saved_bus = self.settings.get("buses", {}).get(output, "")
+            detected = self.ddc_by_connector.get(output, "")
+            if not bus.set_active_id(detected or saved_bus):
                 bus.set_active(0)
             self.buses[output] = bus
             row.pack_start(bus, True, True, 0)
@@ -90,7 +110,21 @@ class App:
                 line.pack_start(slider, True, True, 0)
                 box.pack_start(line, False, False, 0)
             bus.connect("changed", lambda *_: self.save())
+            hw.set_sensitive(bool(bus.get_active_id()))
+            bus.connect("changed", lambda combo, slider=hw: slider.set_sensitive(bool(combo.get_active_id())))
             hw.connect("value-changed", self.hardware_changed, output)
+        self.laptop_scale = None
+        if self.backlight is not None:
+            box.pack_start(Gtk.Separator(orientation=Gtk.Orientation.HORIZONTAL), False, False, 0)
+            laptop_row = Gtk.Box(spacing=4)
+            laptop_row.pack_start(Gtk.Label(label=tr("Laptop backlight")), False, False, 0)
+            self.laptop_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 1, 100, 1)
+            self.laptop_scale.set_digits(0)
+            self.laptop_scale.set_value_pos(Gtk.PositionType.RIGHT)
+            self.laptop_scale.set_value(self.backlight)
+            self.laptop_scale.connect("value-changed", self.backlight_changed)
+            laptop_row.pack_start(self.laptop_scale, True, True, 0)
+            box.pack_start(laptop_row, False, False, 0)
         buttons = Gtk.Box(spacing=3, homogeneous=True)
         for label, value, theme, wm in [(tr("Day"),100,"Numix","Default"),(tr("Evening"),75,"Greybird-dark","Greybird-dark"),(tr("Night"),50,"Greybird-dark","Greybird-dark")]:
             button = Gtk.Button(label=label)
@@ -112,7 +146,7 @@ class App:
         self.indicator.set_menu(menu)
         self.window.show_all()
         if not self.ddc_devices:
-            self.status.set_text(tr("No DDC/CI monitors detected. Check ddccontrol -p."))
+            self.status.set_text(tr("No DDC/CI monitors detected. Check ddcutil detect."))
 
     def save(self):
         try:
@@ -153,11 +187,28 @@ class App:
             self.status.set_text(tr("Assign a different bus to each monitor"))
             return
         try:
-            subprocess.run(["ddccontrol", "-r", "0x10", "-w", str(int(self.hardware[output].get_value())), "dev:"+bus], check=True, capture_output=True, text=True, timeout=8)
+            subprocess.run(["ddcutil", "--bus", Path(bus).name.split("-")[-1], "setvcp", "10", str(int(self.hardware[output].get_value()))], check=True, capture_output=True, text=True, timeout=8)
             self.status.set_text(tr("DDC applied"))
             self.save()
         except (OSError, subprocess.SubprocessError) as e:
             self.status.set_text(str(e))
+
+    def backlight_changed(self, scale):
+        if self.updating:
+            return
+        if "laptop" in self.pending:
+            GLib.source_remove(self.pending.pop("laptop"))
+        self.pending["laptop"] = GLib.timeout_add(200, self.apply_backlight, int(scale.get_value()))
+
+    def apply_backlight(self, value):
+        self.pending.pop("laptop", None)
+        try:
+            subprocess.run(["brightnessctl", "-c", "backlight", "set", f"{value}%"],
+                           check=True, capture_output=True, text=True, timeout=5)
+            self.status.set_text(tr("Applied"))
+        except (OSError, subprocess.SubprocessError) as e:
+            self.status.set_text(str(e))
+        return False
 
     def quit(self, *args):
         for pending in (self.pending, self.ddc_pending):
@@ -203,6 +254,13 @@ class App:
                 GLib.source_remove(self.pending.pop(output))
             scale.set_value(value)
             self.apply(output,value)
+        for output, slider in self.hardware.items():
+            if self.buses[output].get_active_id():
+                slider.set_value(value)
+                self.apply_hardware(output)
+        if self.laptop_scale is not None:
+            self.laptop_scale.set_value(max(1, value))
+            self.apply_backlight(max(1, value))
         self.updating = False
         try:
             run("xfconf-query","-c","xsettings","-p","/Net/ThemeName","-s",theme)
