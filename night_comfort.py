@@ -66,7 +66,7 @@ class App:
         self.software_outputs = set(self.outputs)
         self.outputs = list(dict.fromkeys(self.outputs + list(self.ddc_by_connector)))
         self.backlight = get_backlight()
-        self.window = Gtk.Window(title="Night Comfort 0.4.3")
+        self.window = Gtk.Window(title="Night Comfort 0.4.4")
         self.window.set_default_size(440, min(620, 150 + 125 * len(self.outputs)))
         self.window.connect("delete-event", self.quit)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin=4)
@@ -335,6 +335,15 @@ class App:
             self.pending[target] = GLib.timeout_add(120,self.apply,target,value)
         self.updating = False
 
+    def restore_profile(self):
+        # Do not impose a default profile on a fresh installation.
+        if self.active_profile in self.settings.get("profiles", {}):
+            defaults = {"day": (100, "Numix", "Default"),
+                        "evening": (75, "Greybird-dark", "Greybird-dark"),
+                        "night": (50, "Greybird-dark", "Greybird-dark")}
+            self.profile(*defaults[self.active_profile])
+        return False
+
     def profile(self,value,theme,wm):
         self.active_profile = {100: "day", 75: "evening", 50: "night"}[value]
         data = self.settings.get("profiles", {}).get(self.active_profile, {})
@@ -371,6 +380,7 @@ if __name__ == "__main__":
     app = App()
     if "--tray" in __import__("sys").argv:
         app.hide()
+        GLib.timeout_add_seconds(3, app.restore_profile)
     try:
         Gtk.main()
     except KeyboardInterrupt:

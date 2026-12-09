@@ -1,0 +1,20 @@
+name: Release v0.4.4
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m py_compile night_comfort.py i18n.py
+      - run: bash -n install.sh
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view v0.4.4 >/dev/null 2>&1; then
+            gh release create v0.4.4 --target "$GITHUB_SHA" --title "Night Comfort v0.4.4" --notes "DDC/CI and laptop brightness, custom profiles, persistent monitor assignments, simple installer, tray autostart and automatic restoration of the last saved profile."
+          fi

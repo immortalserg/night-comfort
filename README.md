@@ -32,3 +32,7 @@ bash install.sh --autostart
 ```
 
 Use `--no-autostart` to remove the login launcher, or omit the option for an interactive prompt. The installer creates a desktop menu entry, configures I2C/video group membership and backlight permissions, and preserves existing settings. Reboot or log out and back in for permissions. Autostart opens the application in the tray. Keep the cloned directory in place.
+
+## v0.4.4
+
+Login autostart restores the last selected saved profile after a short delay, including brightness, device assignments, sync and XFCE themes. If no profile has been saved, login does not impose a default profile.
