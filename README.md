@@ -22,3 +22,13 @@ For HP Z24n (HDMI and DisplayPort), confirm `ddcutil detect` sees both monitors.
 The program runs on X11 (not Wayland) and expects Greybird-dark / Numix themes for the presets.
 
 **Note:** changes are not yet tested on the actual monitors.
+
+## Simple installation and autostart
+
+On Ubuntu/Xubuntu, clone this branch and run:
+
+```bash
+bash install.sh --autostart
+```
+
+Use `--no-autostart` to remove the login launcher, or omit the option for an interactive prompt. The installer creates a desktop menu entry, configures I2C/video group membership and backlight permissions, and preserves existing settings. Reboot or log out and back in for permissions. Autostart opens the application in the tray. Keep the cloned directory in place.

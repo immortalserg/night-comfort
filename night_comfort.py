@@ -66,7 +66,7 @@ class App:
         self.software_outputs = set(self.outputs)
         self.outputs = list(dict.fromkeys(self.outputs + list(self.ddc_by_connector)))
         self.backlight = get_backlight()
-        self.window = Gtk.Window(title="Night Comfort 0.4.2")
+        self.window = Gtk.Window(title="Night Comfort 0.4.3")
         self.window.set_default_size(440, min(620, 150 + 125 * len(self.outputs)))
         self.window.connect("delete-event", self.quit)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin=4)
@@ -369,6 +369,8 @@ class App:
 
 if __name__ == "__main__":
     app = App()
+    if "--tray" in __import__("sys").argv:
+        app.hide()
     try:
         Gtk.main()
     except KeyboardInterrupt:
