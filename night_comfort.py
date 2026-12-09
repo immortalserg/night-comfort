@@ -21,8 +21,9 @@ def detect_ddc():
             env=dict(os.environ, LC_ALL="C", LANG="C"), timeout=15
         )
     except (OSError, subprocess.TimeoutExpired):
-        return []
+        return [], {}
     devices = []
+    identities = {}
     for block in re.split(r"(?m)^(?=Display\s+\d+|Invalid display)", result.stdout):
         if not re.match(r"Display\s+\d+", block):
             continue
@@ -30,10 +31,13 @@ def detect_ddc():
         connector = re.search(r"(?m)^\s*DRM_connector:\s*(\S+)", block)
         model = re.search(r"(?m)^\s*Model:\s*(.+)", block)
         if bus:
+            serial = re.search(r"(?m)^\s*Serial number:\s*(\S[^\n]*)", block)
+            if serial:
+                identities[f"/dev/i2c-{bus.group(1)}"] = serial.group(1).strip()
             devices.append((f"/dev/i2c-{bus.group(1)}",
                             connector.group(1) if connector else "",
                             model.group(1).strip() if model else "DDC monitor"))
-    return devices
+    return devices, identities
 
 
 def get_backlight():
@@ -54,12 +58,15 @@ class App:
             self.settings = json.loads(self.config.read_text())
         except (OSError, ValueError):
             self.settings = {}
-        self.ddc_devices = detect_ddc()
+        self.ddc_devices, self.identities = detect_ddc()
+        self.active_profile = self.settings.get("active_profile", "day")
+        if self.active_profile not in ("day", "evening", "night"):
+            self.active_profile = "day"
         self.ddc_by_connector = {connector.split('-', 1)[-1].replace('HDMI-A-', 'HDMI-'): path for path, connector, _ in self.ddc_devices if connector}
         self.software_outputs = set(self.outputs)
         self.outputs = list(dict.fromkeys(self.outputs + list(self.ddc_by_connector)))
         self.backlight = get_backlight()
-        self.window = Gtk.Window(title="Night Comfort 0.4.1")
+        self.window = Gtk.Window(title="Night Comfort 0.4.2")
         self.window.set_default_size(440, min(620, 150 + 125 * len(self.outputs)))
         self.window.connect("delete-event", self.quit)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin=4)
@@ -97,7 +104,14 @@ class App:
             bus.set_tooltip_text(tr("DDC/CI monitor bus"))
             saved_bus = self.settings.get("buses", {}).get(output, "")
             detected = self.ddc_by_connector.get(output, "")
-            if not bus.set_active_id(detected or saved_bus):
+            selection = self.settings.get("device_selection", {}).get(output)
+            if selection is not None:
+                chosen = self.resolve_device(selection)
+            else:
+                chosen = detected or saved_bus
+            if output.startswith(("eDP", "LVDS")):
+                chosen = ""
+            if not bus.set_active_id(chosen):
                 bus.set_active(0)
             self.buses[output] = bus
             row.pack_start(bus, True, True, 0)
@@ -151,6 +165,12 @@ class App:
         hide_button.connect("clicked", self.hide)
         buttons.pack_start(hide_button, True, True, 0)
         box.pack_start(buttons, False, False, 0)
+        self.profile_label = Gtk.Label()
+        box.pack_start(self.profile_label, False, False, 0)
+        save_button = Gtk.Button(label=tr("Save profile"))
+        save_button.connect("clicked", self.save_profile)
+        box.pack_start(save_button, False, False, 0)
+        self.update_profile_label()
         box.pack_start(self.status, False, False, 0)
         self.indicator = Indicator.Indicator.new("night-comfort","weather-clear-night",Indicator.IndicatorCategory.APPLICATION_STATUS)
         self.indicator.set_status(Indicator.IndicatorStatus.ACTIVE)
@@ -165,11 +185,57 @@ class App:
         if not self.ddc_devices:
             self.status.set_text(tr("No DDC/CI monitors detected. Check ddcutil detect."))
 
+    def resolve_device(self, selection):
+        if not selection:
+            return ""
+        matches = [bus for bus, serial in self.identities.items() if serial == selection]
+        if len(matches) == 1:
+            return matches[0]
+        if selection.startswith("connector:"):
+            return self.ddc_by_connector.get(selection[10:], "")
+        return ""
+
+    def selected_devices(self):
+        result = dict(self.settings.get("device_selection", {}))
+        for output, combo in self.buses.items():
+            bus = combo.get_active_id()
+            connector = next((c for c, p in self.ddc_by_connector.items() if p == bus), "")
+            result[output] = self.identities.get(bus, "connector:" + connector) if bus else ""
+        return result
+
+    def snapshot(self):
+        return {"sync": self.sync.get_active(),
+                "software": {o: s.get_value() for o, s in self.sliders.items()},
+                "hardware": {o: int(h.get_value()) for o, h in self.hardware.items()},
+                "device_selection": self.selected_devices(),
+                "laptop": int(self.laptop_scale.get_value()) if self.laptop_scale is not None else None}
+
+    def update_profile_label(self):
+        self.profile_label.set_text(tr("Profile") + ": " + tr(self.active_profile.capitalize()))
+
+    def save_profile(self, *_):
+        data = self.snapshot()
+        for key, channel, prop in [("theme", "xsettings", "/Net/ThemeName"), ("wm", "xfwm4", "/general/theme")]:
+            try:
+                data[key] = run("xfconf-query", "-c", channel, "-p", prop).strip()
+            except (OSError, subprocess.SubprocessError):
+                pass
+        self.settings.setdefault("profiles", {})[self.active_profile] = data
+        self.save()
+        self.status.set_text(tr("Profile saved"))
+
     def save(self):
+        if self.updating:
+            return
         try:
             self.config.parent.mkdir(parents=True, exist_ok=True)
             data = {"sync": self.sync.get_active(), "software": {o: s.get_value() for o,s in self.sliders.items()}, "buses": {o: b.get_active_id() for o,b in self.buses.items()}, "hardware": {o: int(h.get_value()) for o,h in self.hardware.items()}}
-            self.config.write_text(json.dumps(data, indent=2))
+            data.update(self.snapshot())
+            self.settings.update(data)
+            self.settings["active_profile"] = self.active_profile
+            temp = self.config.with_suffix(".tmp")
+            temp.write_text(json.dumps(self.settings, indent=2))
+            temp.replace(self.config)
         except OSError as e:
             self.status.set_text((getattr(e, "stderr", None) or str(e)).strip())
 
@@ -216,6 +282,7 @@ class App:
         if "laptop" in self.pending:
             GLib.source_remove(self.pending.pop("laptop"))
         self.pending["laptop"] = GLib.timeout_add(200, self.apply_backlight, int(scale.get_value()))
+        self.save()
 
     def apply_backlight(self, value):
         self.pending.pop("laptop", None)
@@ -269,25 +336,36 @@ class App:
         self.updating = False
 
     def profile(self,value,theme,wm):
+        self.active_profile = {100: "day", 75: "evening", 50: "night"}[value]
+        data = self.settings.get("profiles", {}).get(self.active_profile, {})
+        for pending in (self.pending, self.ddc_pending):
+            for source in pending.values():
+                GLib.source_remove(source)
+            pending.clear()
         self.updating = True
-        for output,scale in self.sliders.items():
-            if output in self.pending:
-                GLib.source_remove(self.pending.pop(output))
-            scale.set_value(value)
-            self.apply(output,value)
-        for output, slider in self.hardware.items():
-            if self.buses[output].get_active_id():
-                slider.set_value(value)
-                self.apply_hardware(output)
-        if self.laptop_scale is not None:
-            self.laptop_scale.set_value(max(1, value))
-            self.apply_backlight(max(1, value))
-        self.updating = False
         try:
-            run("xfconf-query","-c","xsettings","-p","/Net/ThemeName","-s",theme)
-            run("xfconf-query","-c","xfwm4","-p","/general/theme","-s",wm)
-        except subprocess.CalledProcessError as e:
-            self.status.set_text(e.output.strip())
+            self.sync.set_active(data.get("sync", self.sync.get_active()))
+            for output, selection in data.get("device_selection", {}).items():
+                if output in self.buses and not output.startswith(("eDP", "LVDS")):
+                    self.buses[output].set_active_id(self.resolve_device(selection))
+            for output, scale in self.sliders.items():
+                scale.set_value(data.get("software", {}).get(output, value))
+                self.apply(output, scale.get_value())
+            for output, slider in self.hardware.items():
+                if self.buses[output].get_active_id():
+                    slider.set_value(data.get("hardware", {}).get(output, value))
+                    self.apply_hardware(output)
+            if self.laptop_scale is not None:
+                self.laptop_scale.set_value(data.get("laptop") if data.get("laptop") is not None else value)
+                self.apply_backlight(int(self.laptop_scale.get_value()))
+            run("xfconf-query","-c","xsettings","-p","/Net/ThemeName","-s",data.get("theme", theme))
+            run("xfconf-query","-c","xfwm4","-p","/general/theme","-s",data.get("wm", wm))
+        except (OSError, subprocess.SubprocessError) as e:
+            self.status.set_text(str(e))
+        finally:
+            self.updating = False
+            self.update_profile_label()
+            self.save()
 
 if __name__ == "__main__":
     app = App()

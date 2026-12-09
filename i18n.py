@@ -17,6 +17,9 @@ TRANSLATIONS = {
         "Select a DDC bus first": "Сначала выберите шину DDC",
         "Assign a different bus to each monitor": "Выберите отдельную шину для каждого монитора",
         "Laptop backlight": "Экран ноутбука",
+        "Save profile": "Сохранить профиль",
+        "Profile": "Профиль",
+        "Profile saved": "Профиль сохранён",
         "DDC applied": "DDC применено",
         "Applied": "Применено"
     },
@@ -35,6 +38,9 @@ TRANSLATIONS = {
         "Select a DDC bus first": "Sélectionnez un bus DDC",
         "Assign a different bus to each monitor": "Attribuez un bus différent à chaque moniteur",
         "Laptop backlight": "Écran du portable",
+        "Save profile": "Enregistrer le profil",
+        "Profile": "Profil",
+        "Profile saved": "Profil enregistré",
         "DDC applied": "DDC appliqué",
         "Applied": "Appliqué"
     },
@@ -53,6 +59,9 @@ TRANSLATIONS = {
         "Select a DDC bus first": "Zuerst einen DDC-Bus wählen",
         "Assign a different bus to each monitor": "Jedem Monitor einen eigenen Bus zuweisen",
         "Laptop backlight": "Laptop-Bildschirm",
+        "Save profile": "Profil speichern",
+        "Profile": "Profil",
+        "Profile saved": "Profil gespeichert",
         "DDC applied": "DDC angewendet",
         "Applied": "Angewendet"
     },
@@ -71,6 +80,9 @@ TRANSLATIONS = {
         "Select a DDC bus first": "Seleziona prima un bus DDC",
         "Assign a different bus to each monitor": "Assegna un bus diverso a ogni monitor",
         "Laptop backlight": "Schermo portatile",
+        "Save profile": "Salva profilo",
+        "Profile": "Profilo",
+        "Profile saved": "Profilo salvato",
         "DDC applied": "DDC applicato",
         "Applied": "Applicato"
     },
@@ -89,6 +101,9 @@ TRANSLATIONS = {
         "Select a DDC bus first": "Wielt fir d'éischt en DDC-Bus",
         "Assign a different bus to each monitor": "Wielt fir all Monitor en eegene Bus",
         "Laptop backlight": "Laptop-Bildschierm",
+        "Save profile": "Profil späicheren",
+        "Profile": "Profil",
+        "Profile saved": "Profil gespäichert",
         "DDC applied": "DDC applizéiert",
         "Applied": "Applizéiert"
     },
@@ -107,6 +122,9 @@ TRANSLATIONS = {
         "Select a DDC bus first": "Selecciona primero un bus DDC",
         "Assign a different bus to each monitor": "Asigna un bus distinto a cada monitor",
         "Laptop backlight": "Pantalla portátil",
+        "Save profile": "Guardar perfil",
+        "Profile": "Perfil",
+        "Profile saved": "Perfil guardado",
         "DDC applied": "DDC aplicado",
         "Applied": "Aplicado"
     }
