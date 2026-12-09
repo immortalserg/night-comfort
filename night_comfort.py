@@ -23,7 +23,9 @@ def detect_ddc():
     except (OSError, subprocess.TimeoutExpired):
         return []
     devices = []
-    for block in re.split(r"(?m)^(?=Display\s+\d+)", result.stdout):
+    for block in re.split(r"(?m)^(?=Display\s+\d+|Invalid display)", result.stdout):
+        if not re.match(r"Display\s+\d+", block):
+            continue
         bus = re.search(r"/dev/i2c-(\d+)", block)
         connector = re.search(r"(?m)^\s*DRM_connector:\s*(\S+)", block)
         model = re.search(r"(?m)^\s*Model:\s*(.+)", block)
@@ -53,9 +55,11 @@ class App:
         except (OSError, ValueError):
             self.settings = {}
         self.ddc_devices = detect_ddc()
-        self.ddc_by_connector = {connector.split('-', 1)[-1]: path for path, connector, _ in self.ddc_devices if connector}
+        self.ddc_by_connector = {connector.split('-', 1)[-1].replace('HDMI-A-', 'HDMI-'): path for path, connector, _ in self.ddc_devices if connector}
+        self.software_outputs = set(self.outputs)
+        self.outputs = list(dict.fromkeys(self.outputs + list(self.ddc_by_connector)))
         self.backlight = get_backlight()
-        self.window = Gtk.Window(title="Night Comfort 0.4.0")
+        self.window = Gtk.Window(title="Night Comfort 0.4.1")
         self.window.set_default_size(440, min(620, 150 + 125 * len(self.outputs)))
         self.window.connect("delete-event", self.quit)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin=4)
@@ -83,6 +87,7 @@ class App:
             scale.set_value(max(50, min(100, self.settings.get('software', {}).get(output, 100))))
             scale.connect("value-changed", self.changed, output)
             self.sliders[output] = scale
+            scale.set_sensitive(output in self.software_outputs)
             scale.set_digits(0)
             scale.set_value_pos(Gtk.PositionType.RIGHT)
             bus = Gtk.ComboBoxText()
@@ -98,11 +103,23 @@ class App:
             row.pack_start(bus, True, True, 0)
             hw = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 1)
             hw.set_digits(0)
-            hw.set_value(self.settings.get("hardware", {}).get(output, 0))
+            current = self.settings.get("hardware", {}).get(output, 100)
+            if bus.get_active_id():
+                try:
+                    raw = run("ddcutil", "--bus", Path(bus.get_active_id()).name.split("-")[-1], "getvcp", "10", "--terse")
+                    match = re.search(r"VCP 10 C (\d+) (\d+)", raw)
+                    if match and int(match.group(2)):
+                        current = round(100 * int(match.group(1)) / int(match.group(2)))
+                except (OSError, subprocess.SubprocessError):
+                    pass
+            hw.set_value(current)
             self.hardware[output] = hw
             box.pack_start(row, False, False, 0)
             hw.set_value_pos(Gtk.PositionType.RIGHT)
-            for label, slider in [(tr('SW'), scale), ('DDC', hw)]:
+            if output.startswith(('eDP', 'LVDS')):
+                bus.hide()
+                bus.set_no_show_all(True)
+            for label, slider in [(tr('SW'), scale)] + ([] if output.startswith(('eDP', 'LVDS')) else [('DDC', hw)]):
                 line = Gtk.Box(spacing=4)
                 caption = Gtk.Label(label=label, xalign=0)
                 caption.set_width_chars(4)
@@ -154,7 +171,7 @@ class App:
             data = {"sync": self.sync.get_active(), "software": {o: s.get_value() for o,s in self.sliders.items()}, "buses": {o: b.get_active_id() for o,b in self.buses.items()}, "hardware": {o: int(h.get_value()) for o,h in self.hardware.items()}}
             self.config.write_text(json.dumps(data, indent=2))
         except OSError as e:
-            self.status.set_text(str(e))
+            self.status.set_text((getattr(e, "stderr", None) or str(e)).strip())
 
     def hardware_changed(self, scale, output):
         if self.updating:
@@ -191,7 +208,7 @@ class App:
             self.status.set_text(tr("DDC applied"))
             self.save()
         except (OSError, subprocess.SubprocessError) as e:
-            self.status.set_text(str(e))
+            self.status.set_text((getattr(e, "stderr", None) or str(e)).strip())
 
     def backlight_changed(self, scale):
         if self.updating:
@@ -207,7 +224,7 @@ class App:
                            check=True, capture_output=True, text=True, timeout=5)
             self.status.set_text(tr("Applied"))
         except (OSError, subprocess.SubprocessError) as e:
-            self.status.set_text(str(e))
+            self.status.set_text((getattr(e, "stderr", None) or str(e)).strip())
         return False
 
     def quit(self, *args):
@@ -226,6 +243,8 @@ class App:
 
     def apply(self,output,value):
         self.pending.pop(output,None)
+        if output not in self.software_outputs:
+            return False
         try:
             run("xrandr","--output",output,"--brightness",str(value/100))
             self.status.set_text(tr("Applied"))
@@ -241,6 +260,8 @@ class App:
         targets = self.outputs if self.sync.get_active() else [output]
         self.updating = True
         for target in targets:
+            if target not in self.software_outputs:
+                continue
             self.sliders[target].set_value(value)
             if target in self.pending:
                 GLib.source_remove(self.pending[target])
